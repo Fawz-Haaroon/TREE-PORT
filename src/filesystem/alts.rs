@@ -1,0 +1,87 @@
+use crate::filesystem::mounts::MapOfDatasets;
+use crate::library::results::{TreeportError, TreeportResult};
+use hashbrown::HashMap;
+use std::ops::Deref;
+use std::path::Path;
+use std::sync::Arc;
+
+#[derive(Debug, Clone)]
+pub struct MapOfAlts {
+    inner: HashMap<Arc<Path>, AltMetadata>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AltMetadata {
+    opt_datasets_of_interest: Option<Vec<Box<Path>>>,
+}
+
+impl Deref for AltMetadata {
+    type Target = Option<Vec<Box<Path>>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.opt_datasets_of_interest
+    }
+}
+
+impl From<HashMap<Arc<Path>, AltMetadata>> for MapOfAlts {
+    fn from(map: HashMap<Arc<Path>, AltMetadata>) -> Self {
+        Self { inner: map }
+    }
+}
+
+impl Deref for MapOfAlts {
+    type Target = HashMap<Arc<Path>, AltMetadata>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+impl MapOfAlts {
+    // instead of looking up, precompute possible alt replicated mounts before exec
+    pub fn new(map_of_datasets: &MapOfDatasets) -> Self {
+        let inner: HashMap<Arc<Path>, AltMetadata> = map_of_datasets
+            .iter()
+            .flat_map(|(mount, _dataset_info)| {
+                Self::from_mount(mount, map_of_datasets)
+                    .ok()
+                    .map(|datasets| (mount.clone(), datasets))
+            })
+            .collect();
+
+        Self { inner }
+    }
+
+    fn from_mount(
+        proximate_dataset_mount: &Path,
+        map_of_datasets: &MapOfDatasets,
+    ) -> TreeportResult<AltMetadata> {
+        let Some(fs_name) = map_of_datasets
+            .get(proximate_dataset_mount)
+            .map(|p| p.source.as_os_str())
+        else {
+            return TreeportError::new("treeport was unable to detect an alternate replicated mount point.  Perhaps the replicated filesystem is not mounted?").into();
+        };
+
+        // find a filesystem that ends with our most local filesystem name
+        // but which has a prefix, like a different pool name: rpool might be
+        // replicated to tank/rpool
+        let mut alt_replicated_mounts: Vec<Box<Path>> = map_of_datasets
+            .iter()
+            .map(|(mount, dataset_info)| (mount, &dataset_info.source))
+            .filter(|(_mount, source)| source.as_os_str() != fs_name && source.ends_with(fs_name))
+            .map(|(mount, _source)| mount.as_ref().into())
+            .collect();
+
+        if alt_replicated_mounts.is_empty() {
+            // could not find the any replicated mounts
+            return TreeportError::new("treeport was unable to detect an alternate replicated mount point.  Perhaps the replicated filesystem is not mounted?").into();
+        }
+
+        alt_replicated_mounts.sort_unstable_by_key(|path| path.as_os_str().len());
+
+        Ok(AltMetadata {
+            opt_datasets_of_interest: Some(alt_replicated_mounts),
+        })
+    }
+}
