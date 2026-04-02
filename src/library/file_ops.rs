@@ -246,7 +246,13 @@ impl Preserve {
             let dst_uid = src_metadata.uid();
             let dst_gid = src_metadata.gid();
 
-            chown(dst, Some(dst_uid), Some(dst_gid))?
+            let dst_metadata = dst.symlink_metadata()?;
+            let current_uid = dst_metadata.uid();
+            let current_gid = dst_metadata.gid();
+
+            if dst_uid != current_uid || dst_gid != current_gid {
+                chown(dst, Some(dst_uid), Some(dst_gid))?
+            }
         }
 
         // XAttrs
