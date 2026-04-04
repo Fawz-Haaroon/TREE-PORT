@@ -165,7 +165,7 @@ impl Copy {
             // walking ancestor directories and applying FUSE mount permissions (often 0555)
             // onto live directories, which would make them read-only and cause the
             // subsequent Remove and Rename steps to fail with PermissionDenied.
-            Copy::recursive_quiet(src, dst_tmp_path, true)?;
+            Copy::direct_quiet(src, dst_tmp_path, false)?;
             Remove::recursive_quiet(dst)?;
             Rename::direct_quiet(dst_tmp_path, &dst)?;
 
