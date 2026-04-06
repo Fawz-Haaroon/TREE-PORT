@@ -751,7 +751,7 @@ impl PathMetadata {
         let modify_time = md.modified().ok()?;
         // birth time (created) is unsupported on most Linux filesystems (ext4, xfs, etc.)
         // fall back to modify_time so PathMetadata::new never fails on Linux
-        let birth_time = md.created().ok()?;
+        let birth_time = md.created().unwrap_or(modify_time);
         let inode = md.ino();
         let dev = md.dev();
 
