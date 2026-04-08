@@ -19,7 +19,7 @@
     <img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=for-the-badge" alt="License" />
   </a>
   <img src="https://img.shields.io/badge/rust-stable-orange?style=for-the-badge&logo=rust" alt="Rust" />
-  <img src="https://img.shields.io/badge/version-0.49.9-green?style=for-the-badge" alt="Version" />
+  <img src="https://img.shields.io/badge/version-0.50.0-green?style=for-the-badge" alt="Version" />
   <a href="https://codeberg.org/Fawz-Haroon/treeport/issues">
     <img src="https://img.shields.io/badge/issues-open-red?style=for-the-badge" alt="Issues" />
   </a>

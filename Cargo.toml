@@ -1,6 +1,6 @@
 [package]
 name = "treeport"
-version = "0.49.9"
+version = "0.50.0"
 edition = "2024"
 license = "Apache-2.0"
 keywords = ["zfs", "btrfs", "restic", "snapshot", "restore"]
