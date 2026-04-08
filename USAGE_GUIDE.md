@@ -1,496 +1,315 @@
-# Treeport Usage Guide
+# treeport — Usage Guide
 
-Treeport is a CLI time machine. It finds, browses, and restores unique versions of your files from filesystem snapshots (ZFS, BTRFS, NILFS2, Restic, and macOS Time Machine).
-
-## Quick Start
-
-```bash
-# Build
-cargo build --release
-
-# The binary is at target/release/treeport
-# Copy it to your PATH:
-sudo cp target/release/treeport /usr/local/bin/treeport
-```
-
-## Requirements
-
-Treeport works on any Linux or macOS system. To get the full power of file version recovery, you need one of these snapshot-capable filesystems:
-
-| Filesystem     | Notes                                                    |
-|----------------|----------------------------------------------------------|
-| **ZFS**        | Full support. Most features, including roll forward.     |
-| **BTRFS**      | Full support. May need `sudo` to see snapshots.          |
-| **NILFS2**     | Supported for snapshot browsing and restore.             |
-| **Restic**     | Mount your repo first, then use `--alt-store=restic`.    |
-| **Time Machine** | Use `equine` script to mount, then `--alt-store=timemachine`. |
+- [Display modes](#display-modes)
+- [Output formats](#output-formats)
+- [Interactive modes](#interactive-modes)
+- [Deleted files](#deleted-files)
+- [Snapshot management](#snapshot-management)
+- [Alternative backends](#alternative-backends)
+- [Environment variables](#environment-variables)
+- [Advanced flags](#advanced-flags)
+- [Helper scripts](#helper-scripts)
 
 ---
 
-## Core Concepts
+## Display modes
 
-- **Live version**: The current file on disk.
-- **Snapshot version**: A previous copy of the file preserved in a filesystem snapshot.
-- **Unique version**: Treeport deduplicates by modify time + size, so you only see truly different versions.
-
----
-
-## Basic Usage
-
-### View all versions of a file
+**Default** — list all unique versions of one or more files:
 
 ```bash
 treeport ~/.zshrc
-```
-
-Output shows each unique version with date, size, and location:
-
-```
-──────────────────────────────────────────────────
-Thu Jan 15 10:30:00 2026  6.7 KiB  "/.zfs/snapshot/autosnap_2026-01-01/home/user/.zshrc"
-Sat Feb 01 14:22:11 2026  6.9 KiB  "/.zfs/snapshot/autosnap_2026-02-01/home/user/.zshrc"
-──────────────────────────────────────────────────
-Mon Mar 08 09:15:33 2026  7.1 KiB  "/home/user/.zshrc"
-──────────────────────────────────────────────────
-```
-
-The top section shows snapshot versions. The bottom section shows the live version.
-
-### View multiple files at once
-
-```bash
 treeport /etc/nginx/nginx.conf /etc/hosts
 ```
 
-### Pipe file paths from other commands
+Versions are deduplicated by modify time + size. Each block shows snapshot versions above the separator and the live version below.
+
+**Pipe from stdin:**
 
 ```bash
-find /etc -name "*.conf" -maxdepth 1 | treeport
+find /etc -name "*.conf" -maxdepth 2 | treeport
 ```
 
-### Show only the last (most recent) snapshot
+**Most recent snapshot only:**
 
 ```bash
-treeport -l ~/.zshrc
+treeport -l file.txt
+treeport -l=no-ditto file.txt       # only if it differs from live
+treeport -l=none file.txt           # live path only when no snapshot exists
+```
+
+**Count versions per file:**
+
+```bash
+treeport --num-versions /etc/nginx/*.conf
+treeport --num-versions=graph /etc/nginx/*.conf
+treeport --num-versions=multiple /etc/nginx/*.conf
+treeport --num-versions=single-no-snap /etc/nginx/*.conf
+```
+
+**Mount point for a file:**
+
+```bash
+treeport -m /home/user/notes.txt             # dataset mount directory
+treeport -m=dataset /home/user/notes.txt     # underlying dataset/device
+treeport -m=relative /home/user/notes.txt    # relative path from mount
 ```
 
 ---
 
-## Output Formats
+## Output formats
 
-Treeport supports several output formats for scripting and integration:
-
-| Flag              | Format                         | Example Use                        |
-|-------------------|--------------------------------|------------------------------------|
-| *(default)*       | Pretty-printed with borders    | Human reading                      |
-| `--json`          | JSON                           | API integration, jq processing     |
-| `--csv`           | CSV (timestamp, size, path)    | Spreadsheets, data analysis        |
-| `-n`              | Newline-delimited paths only   | Piping to other commands           |
-| `-0`              | Null-delimited paths only      | Safe piping (handles spaces)       |
-| `--tabs`          | Tab-delimited                  | awk processing                     |
-| `--not-so-pretty` | Raw unformatted                | Minimal output                     |
-
-### Examples
+| Flag | Format |
+|---|---|
+| *(default)* | Pretty-printed with separators |
+| `--json` | JSON |
+| `--csv` | CSV — timestamp, size, path |
+| `-n` / `--raw` | Newline-delimited paths only |
+| `-0` / `--zero` | Null-delimited paths — safe for filenames with spaces |
+| `--not-so-pretty` | Unformatted, no borders |
 
 ```bash
-# JSON output for a config file
 treeport --json /etc/nginx/nginx.conf
 
-# Newline paths only, pipe to xargs
 treeport -n --omit-ditto /var/log/syslog | xargs -I{} du -sh "{}"
-
-# CSV for data processing
-treeport --csv /home/user/documents/report.docx
-
-# Null-delimited for filenames with spaces
 treeport -0 ~/my\ documents/*.txt | xargs -0 ls -la
+
+treeport --csv /home/user/documents/report.docx
 ```
 
 ---
 
-## Interactive Modes
+## Interactive modes
 
-These are the main power features. They open a fuzzy-finder interface (powered by skim) for browsing and selecting files.
+All interactive modes open a fuzzy search interface. Use `-e` / `--exact` to switch to exact matching.
 
-### Browse Mode (-b)
+### Browse (`-b`)
 
-Browse a directory and view snapshot versions of any file:
+Browse a directory, then display all snapshot versions of the selected file:
 
 ```bash
-# Browse current directory
 treeport -b .
-
-# Browse home directory recursively
-treeport -b -R ~
-
-# Browse a specific directory
 treeport -b /etc/nginx/
+treeport -b -R ~                    # recurse
 ```
 
-Use the fuzzy finder to search and select a file. Treeport then displays all unique versions of that file.
-
-### Select Mode (-s)
+### Select (`-s`)
 
 Browse, then select a specific snapshot version to output:
 
 ```bash
-# Select a snapshot version (prints path)
-treeport -s ~/myfile.txt
-
-# Select and print the file contents
-treeport -s=contents ~/myfile.txt
-
-# Select and show preview/diff
-treeport -s=preview ~/myfile.txt
+treeport -s file.txt                # print path
+treeport -s=contents file.txt       # print file contents to stdout
+treeport -s=preview file.txt        # run preview command on selection
 ```
 
-### Copy Mode (-c) -- Non-Destructive Restore
+### Copy (`-c`) — non-destructive restore
 
-Browse and copy a snapshot version to a safe location (never overwrites the original):
+Browse, select a snapshot version, write it to the current directory as
+`filename.treeport_restored.YYYY-MM-DD-HH:MM:SS`. The live file is untouched.
+Refuses to run if a file already exists at that destination.
 
 ```bash
-# Copy a snapshot version to current directory with new name
-treeport -c ~/important_file.txt
-
-# Copy with preserved attributes (permissions, timestamps, xattrs)
-treeport -c=preserve ~/important_file.txt
+treeport -c file.txt
+treeport -c=preserve file.txt       # preserve permissions, timestamps, xattrs
 ```
 
-The restored file gets a name like: `important_file.txt.treeport_restored.2026-03-08-10:30:00`
+### Restore (`-r`) — in-place overwrite
 
-### Restore Mode (-r) -- Overwrite Restore
-
-Browse and restore a snapshot version directly to its original location:
+Browse, select a snapshot version, atomically replace the live file.
+A temp file is written, the original removed, then renamed. Either fully
+succeeds or leaves the original intact.
 
 ```bash
-# Restore (overwrite) a file
-treeport -r ~/important_file.txt
-
-# Restore with guard (takes a safety snapshot first, ZFS only)
-treeport -r=guard ~/important_file.txt
+treeport -r file.txt                # overwrite
+treeport -r=guard file.txt          # take a ZFS snapshot first (ZFS only)
 ```
 
-**Restore modes:**
+Default restore mode can be set via `TREEPORT_RESTORE_MODE`.
 
-| Value       | Behavior                                                     |
-|-------------|--------------------------------------------------------------|
-| `overwrite` | Replaces the live file with the selected snapshot version.   |
-| `yolo`      | Same as overwrite (alias).                                   |
-| `guard`     | Takes a safety snapshot before overwriting (ZFS only).       |
+### Preview (`-p`)
 
-You can set a default restore mode via environment variable:
+Show a diff between a snapshot version and the live file during selection:
 
 ```bash
-export TREEPORT_RESTORE_MODE="guard"
+treeport -p -s ~/.zshrc                                    # bowie diff (default)
+treeport -p="vimdiff {snap_file} {live_file}" -s ~/.zshrc
+treeport -p="cat {snap_file}" -s ~/.zshrc
+```
+
+The template variables `{snap_file}` and `{live_file}` are substituted before execution.
+`bash` is required to run preview commands regardless of the user's shell.
+
+---
+
+## Deleted files
+
+`-d` surfaces files that no longer exist on the live filesystem but are still present in snapshots.
+
+```bash
+treeport -d /var/log/               # deleted at depth 1
+treeport -d -R /home/user/          # recurse — find all deleted files
+treeport -d=only -b -R /home/user/  # browse only deleted files
+treeport -d=single /var/log/        # ignore files behind deleted directories
+```
+
+Combine with interactive modes:
+
+```bash
+treeport -d -r -R /home/user/projects/     # browse deleted, restore selected
+treeport -d -c -R /home/user/documents/   # browse deleted, copy selected to cwd
 ```
 
 ---
 
-## Deleted Files (-d)
+## Snapshot management
 
-Find files that were deleted from the live filesystem but still exist in snapshots:
-
-```bash
-# Find deleted files in a directory
-treeport -d /var/log/
-
-# Recursively find all deleted files
-treeport -d -R /home/user/
-
-# Browse only deleted files interactively
-treeport -d=only -b -R /home/user/
-
-# Find single-level deleted files (ignore files behind deleted directories)
-treeport -d=single /var/log/
-```
-
-### Combine with interactive modes
+### List snapshot names for a file
 
 ```bash
-# Browse deleted files and restore one
-treeport -d -b -R /home/user/projects/
-
-# Find deleted files and restore
-treeport -d -r -R /home/user/documents/
-```
-
----
-
-## Preview Mode (--preview)
-
-See a diff of snapshot versions against the live file:
-
-```bash
-# Preview differences using default diff (requires bowie script)
-treeport --preview -s ~/.zshrc
-
-# Preview with a custom command
-treeport --preview="cat {snap_file}" -s ~/.zshrc
-
-# Preview with vimdiff
-treeport --preview="vimdiff {snap_file} {live_file}" -s ~/.zshrc
-```
-
----
-
-## Roll Forward (--roll)
-
-Instead of rolling back an entire dataset (which destroys newer snapshots), roll forward applies only the changes needed to match a target snapshot:
-
-```bash
-# Roll forward to a specific snapshot
-sudo treeport --roll=rpool/data@autosnap_2026-03-01_hourly
-```
-
-This will:
-1. Take a pre-execution safety snapshot (`treeportSnapRollForward`)
-2. Compare the target snapshot against the current state
-3. Restore files that changed, remove files that were added since
-4. Take a post-execution snapshot
-
-This is the safest way to revert a dataset — no snapshots are destroyed.
-
----
-
-## Snapshot Management
-
-### List snapshots for a file
-
-```bash
-# Show all snapshot names containing a file
 treeport --list-snaps /etc/nginx/nginx.conf
-
-# Show only the last 5 snapshots
-treeport --list-snaps=5 /etc/nginx/nginx.conf
-
-# Filter snapshots by name pattern
-treeport --list-snaps=5,hourly /etc/nginx/nginx.conf
+treeport --list-snaps=5 /etc/nginx/nginx.conf           # last 5
+treeport --list-snaps=5,hourly /etc/nginx/nginx.conf    # last 5 matching "hourly"
+treeport --list-snaps=native /etc/nginx/nginx.conf      # treeport-created only
 ```
 
-### Take a snapshot of a file's dataset
+Note: `--list-snaps` is ZFS and BTRFS only.
+
+### Take a snapshot
 
 ```bash
-# Snapshot the dataset containing this file
-sudo treeport -S /etc/nginx/nginx.conf
+sudo treeport -S /etc/nginx/nginx.conf                  # snapshot that file's dataset
+sudo treeport -S=mySnapshotSuffix /etc/nginx/nginx.conf
 ```
+
+ZFS only. Requires root or `zfs allow`.
 
 ### Prune snapshots
 
 ```bash
-# Interactively prune snapshots that contain a specific file
 treeport --prune /etc/nginx/nginx.conf
 ```
 
----
+Destroys snapshots via `zfs destroy`. Filters according to `--list-snaps` if specified.
+**This is destructive** — it removes the entire snapshot, not just the one file.
+ZFS only.
 
-## Version Detection (--num-versions)
+### Roll forward (ZFS only)
 
-Quickly check how many unique versions exist:
+Applies only the changes needed to match a target snapshot, without rolling back
+the dataset (which would destroy interstitial snapshots):
 
 ```bash
-# Show version counts for files
-treeport --num-versions /etc/nginx/*.conf
-
-# Visual graph of version counts
-treeport --num-versions=graph /etc/nginx/*.conf
-
-# Find files with only one version (no backup diversity)
-treeport --num-versions=single /etc/nginx/*.conf
-
-# Find files with multiple versions
-treeport --num-versions=multiple /etc/nginx/*.conf
-
-# Find files with no snapshot taken at all
-treeport --num-versions=single-no-snap /etc/nginx/*.conf
+sudo treeport --roll-forward=rpool/home@autosnap_2026-03-07_daily
 ```
 
----
-
-## Deduplication Control (--dedup-by)
-
-Control how treeport determines if two file versions are "the same":
-
-```bash
-# Default: compare by metadata (modify time + size)
-treeport /var/log/syslog
-
-# Compare actual file contents (slower but precise)
-treeport --dedup-by=contents /var/log/syslog
-
-# Show ALL snapshot versions without dedup
-treeport --dedup-by=all /var/log/syslog
-
-# Smart: only check contents when metadata is suspicious
-treeport --dedup-by=suspect /var/log/syslog
-```
+Takes a pre-execution guard snapshot, applies file changes, takes a post-execution
+snapshot. Rolls back to pre-execution state on failure.
 
 ---
 
-## Remote and Alternative Stores
+## Alternative backends
 
-### Restic backups
+### Restic
 
 ```bash
-# First mount the Restic repo
-restic -r /path/to/repo mount /mnt/restic
-
-# Then use treeport
+restic -r /path/to/repo mount /mnt/restic &
 treeport --alt-store=restic /home/user/.zshrc
 ```
+
+`--alt-store=restic` detects Restic FUSE mounts from `/proc/mounts`.
+Absolute paths in `restic backup` are required for path matching to work.
 
 ### Time Machine (macOS)
 
 ```bash
-# Mount Time Machine using the equine helper
 sudo equine --mount-local
-sudo equine --mount-remote
-
-# Then use treeport
 treeport --alt-store=timemachine ~/.zshrc
 ```
 
-### Remote ZFS/BTRFS shares
+### Replicated ZFS/BTRFS datasets
 
 ```bash
-# Mount remote share
-open smb://user@server.local/Home
-
-# Map your local directory to the remote backup
-treeport --map-aliases /Users/you:/Volumes/Home -b -R ~
+treeport -a -b -R ~                 # auto-discover locally replicated datasets
 ```
 
-Or set the mapping permanently:
+### Remote shares with path aliasing
+
+Map a local path to its remote counterpart so treeport can correlate versions:
 
 ```bash
-export TREEPORT_MAP_ALIASES="/Users/you:/Volumes/Home"
+treeport --map-aliases /home/user:/Volumes/Backup -b -R ~
+```
+
+Or set permanently:
+
+```bash
+export TREEPORT_MAP_ALIASES="/home/user:/Volumes/Backup"
+# equivalently:
+export TREEPORT_LOCAL_DIR="/home/user"
+export TREEPORT_REMOTE_DIR="/Volumes/Backup"
 ```
 
 ---
 
-## ZSH Hot Keys
+## Environment variables
 
-Install keyboard shortcuts for quick access:
+| Variable | Purpose |
+|---|---|
+| `TREEPORT_RESTORE_MODE` | Default for `-r` and `-c`: `copy`, `copy-and-preserve`, `overwrite`, `guard` |
+| `TREEPORT_MAP_ALIASES` | Path alias mapping (`local:remote`) |
+| `TREEPORT_LOCAL_DIR` | Local side of alias mapping |
+| `TREEPORT_REMOTE_DIR` | Remote side of alias mapping |
+| `TREEPORT_NO_CLONE` | Set to any value to disable reflink cloning during restore |
+
+---
+
+## Advanced flags
+
+| Flag | Description |
+|---|---|
+| `--dedup-by=metadata` | Default — deduplicate by modify time + size |
+| `--dedup-by=contents` | Compare actual file bytes |
+| `--dedup-by=suspect` | Contents check only when metadata is ambiguous |
+| `--dedup-by=all` | No deduplication — show every snapshot version |
+| `--omit-ditto` | Hide snapshot versions identical to the live file |
+| `--no-live` | Show snapshot versions only |
+| `-e` / `--exact` | Exact search in interactive modes instead of fuzzy |
+| `-L` / `--lazy` | Defer snapshot discovery until selection |
+| `--one-filesystem` | Do not cross filesystem boundaries in recursive mode |
+| `--no-traverse` | Do not follow symlinks in recursive mode |
+| `--no-clones` | Disable zero-copy reflink during restore |
+| `--utc` | Display timestamps in UTC |
+| `--debug` | Print full resolved config and debug info |
+
+---
+
+## Helper scripts
+
+| Script | Description |
+|---|---|
+| `bowie` | Diff viewer; used automatically by `--preview` |
+| `ounce` | Wrapper for common treeport + snapshot workflows |
+| `equine` | Mount and unmount Time Machine volumes |
+| `nicotine` | Snapshot utilities |
+
+Install:
+
+```bash
+sudo install -Dm755 scripts/bowie.bash    /usr/local/bin/bowie
+sudo install -Dm755 scripts/ounce.bash    /usr/local/bin/ounce
+sudo install -Dm755 scripts/equine.bash   /usr/local/bin/equine
+sudo install -Dm755 scripts/nicotine.bash /usr/local/bin/nicotine
+```
+
+---
+
+## ZSH keybindings
 
 ```bash
 treeport --install-zsh-hot-keys
 ```
 
-This adds these shortcuts to your zsh:
-
-| Key         | Action                                           |
-|-------------|--------------------------------------------------|
-| `ESC + s`   | Select a snapshot version and drop path to CLI   |
-| `ESC + m`   | Browse all snapshots of the file under cursor    |
-
----
-
-## Environment Variables
-
-| Variable                | Purpose                                              |
-|-------------------------|------------------------------------------------------|
-| `TREEPORT_RESTORE_MODE` | Default restore mode (`copy`, `overwrite`, `guard`)  |
-| `TREEPORT_MAP_ALIASES`  | Directory alias mappings for remote shares           |
-| `TREEPORT_NO_CLONE`     | Disable reflink cloning during restore               |
-| `TREEPORT_REMOTE_DIR`   | Remote directory for alias mapping                   |
-| `TREEPORT_LOCAL_DIR`    | Local directory for alias mapping                    |
-
----
-
-## Advanced Options
-
-| Flag                | Purpose                                                   |
-|---------------------|-----------------------------------------------------------|
-| `--utc`             | Display timestamps in UTC                                 |
-| `--no-clones`       | Disable zero-copy reflink cloning during restore          |
-| `-L, --lazy`        | Delay snapshot discovery until search (more accurate)     |
-| `--one-filesystem`  | Don't cross filesystem boundaries in recursive search     |
-| `--no-traverse`     | Don't follow symlinks in recursive mode                   |
-| `--no-live`         | Only show snapshot versions (hide live file)               |
-| `--omit-ditto`      | Hide snapshot versions identical to the live version      |
-| `--debug`           | Print full config and debugging info                      |
-
----
-
-## Helper Scripts
-
-Treeport ships with helper scripts in the `scripts/` directory:
-
-| Script       | Purpose                                                         |
-|--------------|-----------------------------------------------------------------|
-| `bowie`      | Diff viewer for comparing snapshot versions                     |
-| `ounce`      | Wrapper for common treeport operations                          |
-| `equine`     | Mount Time Machine snapshots (local and remote)                 |
-| `nicotine`   | Additional snapshot utilities                                   |
-| `zdbstat`    | ZFS dataset statistics                                          |
-
-Install them:
-
-```bash
-sudo cp scripts/bowie.bash /usr/local/bin/bowie
-sudo cp scripts/ounce.bash /usr/local/bin/ounce
-sudo cp scripts/equine.bash /usr/local/bin/equine
-sudo cp scripts/nicotine.bash /usr/local/bin/nicotine
-sudo chmod +x /usr/local/bin/bowie /usr/local/bin/ounce /usr/local/bin/equine /usr/local/bin/nicotine
-```
-
----
-
-## Real-World Scenarios
-
-### "I accidentally deleted a file"
-
-```bash
-# Find it in snapshots
-treeport -d -R ~/projects/
-
-# Or restore it directly
-treeport -d -r -R ~/projects/
-```
-
-### "I want to see what changed in a config file"
-
-```bash
-treeport --preview -s /etc/nginx/nginx.conf
-```
-
-### "I need to revert my whole project to yesterday"
-
-```bash
-# Find the right snapshot
-treeport --list-snaps ~/projects/myapp/
-
-# Roll forward to it (safe, non-destructive)
-sudo treeport --roll=rpool/home@autosnap_2026-03-07_daily
-```
-
-### "Which files have no backup?"
-
-```bash
-treeport --num-versions=single-no-snap -R ~/important/
-```
-
-### "I want the exact bytes of an old version"
-
-```bash
-# Select and print contents to stdout
-treeport -s=contents ~/config.yaml > old_config.yaml
-```
-
-### "Search snapshots of files matching a pattern"
-
-```bash
-find ~/projects -name "*.rs" -maxdepth 3 | treeport --json
-```
-
-### "Pipe snapshot versions to another tool"
-
-```bash
-# Get all snapshot paths of syslog, check sizes
-treeport -n --omit-ditto /var/log/syslog | xargs -I{} du -sh "{}"
-
-# Search for a pattern across all snapshot versions
-treeport -n --omit-ditto /etc/nginx/nginx.conf | xargs rg "server_name"
-
-# Find recent versions (modified in last day)
-treeport -n --omit-ditto /var/log/syslog | xargs -I{} find '{}' -mtime -1
-```
+| Key | Action |
+|---|---|
+| `ESC + s` | Select a snapshot version and insert its path at the cursor |
+| `ESC + m` | Browse all snapshot versions of the file under the cursor |
